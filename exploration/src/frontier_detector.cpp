@@ -1,6 +1,4 @@
 #include "exploration/frontier_detector.hpp"
-#include <algorithm>
-#include <cmath>
 #include <limits>
 
 namespace exploration{
@@ -8,99 +6,58 @@ namespace exploration{
     FrontierDetector::FrontierDetector(double active_area_margin) : active_area_margin_(active_area_margin)         // Initialising
     {}
 
-    void FrontierDetector::detectFrontiers(const octomap::OcTree& tree, const octomap::Pointcloud& latest_cloud){
+    void FrontierDetector::detectFrontiers(const octomap::OcTree& tree, const ActiveRegion& active_region){
 
-        if (latest_cloud.size() == 0)                                       // If the size of the cloud is zero then return     
+        if (active_region.empty())                                          // If the active region is empty then return     
         {return;}
 
-        // Initialising the values of x,y,z 
-        double min_x = std::numeric_limits<double>::max();
-        double min_y = std::numeric_limits<double>::max();
-        double min_z = std::numeric_limits<double>::max();
+        const int margin_voxels = static_cast<int>(std::ceil(active_area_margin_ / tree.getResolution()));
+        ActiveRegion affected_region;
 
-        double max_x = std::numeric_limits<double>::lowest();
-        double max_y = std::numeric_limits<double>::lowest();
-        double max_z = std::numeric_limits<double>::lowest();
+        for (const auto& key : active_region){                              // Iterate over the entire active region
 
-        for (std::size_t i = 0; i < latest_cloud.size(); ++i){              // Iterate over the entire point cloud points
+            for (int dx = -margin_voxels; dx <= margin_voxels; ++dx){
+                for (int dy = -margin_voxels; dy <= margin_voxels; ++dy){
+                    for (int dz = -margin_voxels; dz <= margin_voxels; ++dz){
 
-            const octomap::point3d& point = latest_cloud[i];                
+                        const int nx = static_cast<int>(key.k[0]) + dx;
+                        const int ny = static_cast<int>(key.k[1]) + dy;
+                        const int nz = static_cast<int>(key.k[2]) + dz;
 
-            // Finding the minimum and maximum values of x,y,z from the sensor reading
-            min_x = std::min(min_x, static_cast<double>(point.x()));
-            min_y = std::min(min_y, static_cast<double>(point.y()));
-            min_z = std::min(min_z, static_cast<double>(point.z()));
+                        if (nx < 0 || ny < 0 || nz < 0)
+                            continue;
 
-            max_x = std::max(max_x, static_cast<double>(point.x()));
-            max_y = std::max(max_y, static_cast<double>(point.y()));
-            max_z = std::max(max_z, static_cast<double>(point.z()));
-        }
+                        if (nx > std::numeric_limits<octomap::key_type>::max() ||
+                            ny > std::numeric_limits<octomap::key_type>::max() ||
+                            nz > std::numeric_limits<octomap::key_type>::max())
+                                continue;
 
-        // Convert the world co ordinates to voxel keys
-        octomap::OcTreeKey sensor_max_key;
-        octomap::OcTreeKey sensor_min_key;
+                        affected_region.insert(octomap::OcTreeKey(static_cast<octomap::key_type>(nx),       // Add this negihbouring voxels to the affected region since it is necessary to check them too
+                                                                  static_cast<octomap::key_type>(ny),
+                                                                  static_cast<octomap::key_type>(nz)));
 
-        if (!tree.coordToKeyChecked(min_x, min_y, min_z, sensor_min_key))                  // Checks whether this key exsist in the map
-        {return;}
-
-        if (!tree.coordToKeyChecked(max_x, max_y, max_z, sensor_max_key))                  // Checks whether this key exsist in the map
-        {return;}
-
-        for (auto it = frontier_voxels_.begin(); it != frontier_voxels_.end();){           // Checks all the frontier voxels
-            
-            const octomap::OcTreeKey& key = *it;                                           // Take the key of the current voxel
-
-            if (key.k[0] >= sensor_min_key.k[0] &&                                         // Check if the voxel is inside the active region
-                key.k[0] <= sensor_max_key.k[0] &&
-                key.k[1] >= sensor_min_key.k[1] &&
-                key.k[1] <= sensor_max_key.k[1] &&
-                key.k[2] >= sensor_min_key.k[2] &&
-                key.k[2] <= sensor_max_key.k[2])
-            {it = frontier_voxels_.erase(it);}                                             // If it is there then remove it as it is now explored
-            else
-            {++it;}                                                                        // If it is not there then move to the next point
-        }
-
-        // Add the margin to the active area to update the active area
-        min_x -= active_area_margin_;
-        min_y -= active_area_margin_;
-        min_z -= active_area_margin_;
-
-        max_x += active_area_margin_;
-        max_y += active_area_margin_;
-        max_z += active_area_margin_;
-
-        // Convert the new world co ordinates to voxel keys
-        octomap::OcTreeKey min_key;
-        octomap::OcTreeKey max_key;
-
-        if (!tree.coordToKeyChecked(min_x, min_y, min_z, min_key))                  // Checks whether this key exsist in the map
-        {return;}
-
-        if (!tree.coordToKeyChecked(max_x, max_y, max_z, max_key))                  // Checks whether this key exsist in the map
-        {return;}
-
-        // Iterate through the entire active area
-        for (unsigned int x = min_key.k[0]; x <= max_key.k[0]; ++x){
-
-            for (unsigned int y = min_key.k[1]; y <= max_key.k[1]; ++y){
-
-                for (unsigned int z = min_key.k[2]; z <= max_key.k[2]; ++z){
-
-                    octomap::OcTreeKey key(x, y, z);                    // Create a voxel key for each point
-
-                    octomap::OcTreeNode* node = tree.search(key);       // Search for that voxel in the map
-
-                    if (node == nullptr)                                // If voxel is not there then skip
-                        continue;
-                    
-                    if (tree.isNodeOccupied(node))                      // If voxel is there and is occupied then go to next voxel
-                        continue;
-
-                    if (isFrontierVoxel(tree, key))                     // If voxel is there and is unoccupied then check if it is frontier
-                        frontier_voxels_.insert(key);                   // Add it to the set if it is frontier
+                    }
                 }
             }
+        }
+
+
+        for (const auto& key : affected_region){                                // Check every voxel in this affected region                    
+
+            const octomap::OcTreeKey& current_key = key;                        // Take the key of the current voxel
+            const octomap::OcTreeNode* node = tree.search(current_key);         // Search for that voxel in the map
+
+            if (node == nullptr)                                                // If voxel is not there meaning it is unknown then do this 
+                frontier_voxels_.erase(current_key);                            // If it is not there then remove it as it is now explored
+            
+            else if (tree.isNodeOccupied(node))                                 // If voxel is there and is occupied then go to next voxel
+                frontier_voxels_.erase(current_key);                            // If it is not occupied and it is there in the map meaning it is already known so remove it
+
+            else if (isFrontierVoxel(tree, current_key))                        // If voxel is there and is unoccupied then check if it is frontier
+                frontier_voxels_.insert(current_key);                           // Add it to the set if it is frontier
+            
+            else
+                frontier_voxels_.erase(current_key);
         }
     }
 

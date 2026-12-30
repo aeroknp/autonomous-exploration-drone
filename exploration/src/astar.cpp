@@ -154,8 +154,8 @@ namespace exploration{
 
         path.clear();                                                                                       // Clear the previous path to generate a new one
 
-        if(tree.size() == 0) 
-            return false;                                                                                   // If no voxels in the octomap then return 
+        if(tree.size() == 0)
+            return false;                                                                                   // If no voxels in the octomap then return
 
 
         const octomap::OcTreeKey start_key = pointToKey(tree,start);                                        // Get the start key 

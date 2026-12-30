@@ -131,11 +131,23 @@ namespace exploration{
         }
         else {                                                                                                              // If we already have a background list, then check the compare the first element 
             
-            double dx = msg->poses[0].position.x - background_viewpoint_list_[0].position.x;
-            double dy = msg->poses[0].position.y - background_viewpoint_list_[0].position.y;
-            
-            if(std::hypot(dx, dy) > 1.0)                                                                                    // If the new point shifted more than 1 m, then consider this as updated list  
-                is_new_list = true;
+            const double viewpoint_change_threshold = constants::viewpoint_change_threshold;
+
+            for (size_t i = 0; i < msg->poses.size(); ++i) {
+
+                const double dx =
+                    msg->poses[i].position.x -
+                    background_viewpoint_list_[i].position.x;
+
+                const double dy =
+                    msg->poses[i].position.y -
+                    background_viewpoint_list_[i].position.y;
+
+                if (std::hypot(dx, dy) > viewpoint_change_threshold) {
+                    is_new_list = true;                                                                                     // If any of the viewpoints shifted more than threshold, then consider this as new list
+                    break;
+                }
+            }
         }
 
         if(is_new_list){                                                                                                    // If the list is new, then we replace the list with the new list                        
@@ -189,19 +201,15 @@ namespace exploration{
         if(msg->poses.empty())                                                                                              // If the path is empty then return 
             return;
 
-        current_path_ = *msg;                                                                                               // Set this as the current path 
-        current_path_index_ = 0;                                                                                            // Set it as zero
-        hold_for_replan_ = false;                                                                                           // A fresh path has arrived, so we can move again
-
-        if(current_state_ != MissionState::RETURN_TO_HOME && geofence_armed_    ){
+        if(current_state_ != MissionState::RETURN_TO_HOME && geofence_armed_){
 
             bool path_goes_outside = false;
             
             // Define an exit cuboid exactly at the entry point (Assuming take-off facing +X direction)
-            double exit_min_x = home_position_.x - 2.0;
+            double exit_min_x = home_position_.x - 0.5;
             double exit_max_x = home_position_.x + 0.5;
-            double exit_min_y = home_position_.y - 1.5;
-            double exit_max_y = home_position_.y + 1.5;
+            double exit_min_y = home_position_.y - 0.5;
+            double exit_max_y = home_position_.y + 0.5;
 
             for(const auto& pose_stamped : msg->poses){
                 double px = pose_stamped.pose.position.x;
@@ -230,6 +238,11 @@ namespace exploration{
         }
 
         if(current_state_ == MissionState::WAITING_FOR_PATH || current_state_ == MissionState::EXECUTING_PATH){             // If we are waiting for path or executing the path
+
+            current_path_ = *msg;                                                                                           // Set this as the current path 
+            current_path_index_ = 0;                                                                                        // Set it as zero
+            hold_for_replan_ = false;                                                                                       // A fresh path has arrived, so we can move again
+
             current_state_ = MissionState::EXECUTING_PATH;                                                                  // Update it as executing path
             RCLCPP_INFO(this->get_logger(), "[PlannedPathCallBack] Executing path (%zu points).", current_path_.poses.size());    
         }
@@ -240,7 +253,7 @@ namespace exploration{
         std::lock_guard<std::mutex> lock(state_mutex_);
         
         if(msg->data == "PATH_FAILED" && (current_state_ == MissionState::EXECUTING_PATH || current_state_ == MissionState::WAITING_FOR_PATH)){ // If the path is failed and we are executing it
-            RCLCPP_WARN(this->get_logger(), "[CONTROLLER-PSCB] Path planner reported collision/failure.");            
+            RCLCPP_WARN(this->get_logger(), "[CONTROLLER-PSCB] Path Planner unable to find collision free path for this viewpoint.");            
             
             hold_for_replan_ = false;
             commanded_position_enu_ = drone_position_enu_;                                                                  // Hold the current position                                          
@@ -276,7 +289,7 @@ namespace exploration{
         }
 
         if(msg->data == "PATH_UNSAFE" && current_state_ == MissionState::EXECUTING_PATH){                                   // Planner found an obstacle on the path we are flying
-            RCLCPP_WARN(this->get_logger(), "[CONTROLLER-PSCB] Path is no longer safe. Stopping until the planner replans.");
+            RCLCPP_WARN(this->get_logger(), "[CONTROLLER-PSCB] Path is no longer safe. Hovering until the planner replans.");
 
             hold_for_replan_ = true;                                                                                        // Stop right here and wait for a new path
             commanded_position_enu_.x = drone_position_enu_.x;
@@ -330,14 +343,15 @@ namespace exploration{
             dt = 1.0 / control_frequency_;
         }
 
-        if(!geofence_armed_ && (current_state_ == MissionState::WAITING_FOR_VIEWPOINT || 
+        if(!geofence_armed_ && ( current_state_ == MissionState::ENTERING_MAZE || 
+                                 current_state_ == MissionState::WAITING_FOR_VIEWPOINT || 
                                  current_state_ == MissionState::WAITING_FOR_PATH || 
                                  current_state_ == MissionState::EXECUTING_PATH)){
             
             double dist_from_home = std::hypot(drone_position_enu_.x - home_position_.x, drone_position_enu_.y - home_position_.y);
             
             // 2.0 meters safely clears the 2ft x 2ft launch area and standard 2m x 2m room
-            if (dist_from_home > 1.0) {
+            if (dist_from_home > constants::geofence_arming_distance) {
                 geofence_armed_ = true;
                 RCLCPP_INFO(this->get_logger(), "[GEOFENCE] Drone cleared launch zone (%.2fm). Exit geofence ARMED.", dist_from_home);
             }
@@ -373,12 +387,41 @@ namespace exploration{
 
             if((current_time - hover_start_time_).seconds() >= 3.0){                                                        // After 3 secs has passed send command to enable exploration nodes
 
-                home_position_.x = drone_position_enu_.x;                                                                   // Lock the position of home 
+                home_position_.x = drone_position_enu_.x;
                 home_position_.y = drone_position_enu_.y;
                 home_position_.z = drone_position_enu_.z;
 
-                RCLCPP_INFO(this->get_logger(), "[HOVER_STABILIZE] 3s elapsed. Enabling OctoMap and Planner. Home locked at X:%.2f , Y:%2.f", 
-                            home_position_.x, home_position_.y);
+                // Command the drone to move 0.6m forward along its initial heading
+                constexpr double entry_distance = constants::forward_motion;
+
+                commanded_position_enu_.x = home_position_.x + entry_distance * std::cos(drone_yaw_enu_);
+                commanded_position_enu_.y = home_position_.y + entry_distance * std::sin(drone_yaw_enu_);
+                commanded_position_enu_.z = constants::target_z;
+                commanded_yaw_enu_ = drone_yaw_enu_;
+
+                RCLCPP_INFO(this->get_logger(),"[HOVER_STABILIZE] Stabilisation complete. Home locked at (%.2f, %.2f). Entering maze: target (%.2f, %.2f).",
+                    home_position_.x,
+                    home_position_.y,
+                    commanded_position_enu_.x,
+                    commanded_position_enu_.y);
+
+                current_state_ = MissionState::ENTERING_MAZE;
+            }
+        }
+
+        else if(current_state_ == MissionState::ENTERING_MAZE){
+
+            commanded_velocity_enu_.x = 0.0;
+            commanded_velocity_enu_.y = 0.0;
+            commanded_velocity_enu_.z = 0.0;
+            commanded_yawspeed_enu_ = 0.0;
+
+            const double distance_to_entry = distanceBetween(drone_position_enu_, commanded_position_enu_);
+
+            if(distance_to_entry < 0.05 && geofence_armed_){
+
+                RCLCPP_INFO(this->get_logger(), "[ENTERING_MAZE] Entry target reached. Geofence armed. Enabling exploration.");
+
                 publishExplorationEnabled(true);
                 current_state_ = MissionState::WAITING_FOR_VIEWPOINT;
                 last_viewpoint_time_ = current_time;
@@ -524,6 +567,7 @@ namespace exploration{
             case MissionState::RECOVERY_SPIN:         state_str = "RECOVERY_SPIN"; break;
             case MissionState::RETURN_TO_HOME:        state_str = "RETURN_TO_HOME"; break;
             case MissionState::FINISHED:              state_str = "FINISHED_HOVER"; break;
+            case MissionState::ENTERING_MAZE:         state_str = "ENTERING_MAZE"; break;
         }
 
         // Print system telemetry exactly once every 1.0 seconds (1000 ms)

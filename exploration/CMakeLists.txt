@@ -28,7 +28,6 @@ find_package(std_msgs REQUIRED)
 # --------------------------------------------------
 add_executable(mapper_node
   src/mapper_node.cpp
-  src/map_manager.cpp
   src/frontier_detector.cpp
   src/frontier_clustering.cpp
   src/viewpoint_generation.cpp
@@ -53,6 +52,13 @@ add_executable(mission_controller_node
 )
 
 # --------------------------------------------------
+# TF Broadcaster executable
+# --------------------------------------------------
+add_executable(tf_broadcaster_node
+  src/tf_broadcaster_node.cpp
+)
+
+# --------------------------------------------------
 # Include directories
 # --------------------------------------------------
 target_include_directories(mapper_node PUBLIC
@@ -70,6 +76,11 @@ target_include_directories(mission_controller_node PUBLIC
   $<INSTALL_INTERFACE:include>
 )
 
+target_include_directories(tf_broadcaster_node PUBLIC
+  $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+  $<INSTALL_INTERFACE:include>
+)
+
 # --------------------------------------------------
 # Optimization flags
 # --------------------------------------------------
@@ -81,6 +92,9 @@ target_link_options(path_planner_node PRIVATE -flto)
 
 target_compile_options(mission_controller_node PRIVATE -O3 -flto)
 target_link_options(mission_controller_node PRIVATE -flto)
+
+target_compile_options(tf_broadcaster_node PRIVATE -O3 -flto)
+target_link_options(tf_broadcaster_node PRIVATE -flto)
 
 # --------------------------------------------------
 # ROS 2 dependencies
@@ -94,6 +108,7 @@ ament_target_dependencies(mapper_node
   geometry_msgs
   octomap
   octomap_msgs
+  std_msgs
 )
 
 ament_target_dependencies(path_planner_node
@@ -112,6 +127,14 @@ ament_target_dependencies(mission_controller_node
   std_msgs
   px4_msgs
   tf2
+)
+
+ament_target_dependencies(tf_broadcaster_node
+  rclcpp
+  px4_msgs
+  tf2
+  tf2_ros
+  geometry_msgs
 )
 
 # --------------------------------------------------
@@ -133,12 +156,18 @@ install(TARGETS
   mapper_node
   path_planner_node
   mission_controller_node
+  tf_broadcaster_node
   DESTINATION lib/${PROJECT_NAME}
 )
 
 install(
   DIRECTORY include/
   DESTINATION include
+)
+
+install(
+  DIRECTORY config/
+  DESTINATION share/${PROJECT_NAME}/config
 )
 
 if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/launch")

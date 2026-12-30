@@ -12,8 +12,9 @@ namespace exploration{
 
         public:
 
+            using ActiveRegion = std::unordered_set<octomap::OcTreeKey, octomap::OcTreeKey::KeyHash>;               // To determine the active region which has been changed in the lateat octomap update
             explicit FrontierDetector(double active_area_margin = constants::map_resolution);                       // Constructor with the current margin set as the resolution 
-            void detectFrontiers(const octomap::OcTree& tree,const octomap::Pointcloud& latest_cloud);              // Pass the current map and latest reading to update all frontier information
+            void detectFrontiers(const octomap::OcTree& tree,const ActiveRegion& active_region);                    // Pass the current map and active region to update all frontier information
             const std::unordered_set<octomap::OcTreeKey,octomap::OcTreeKey::KeyHash>& getFrontierVoxels() const;    // Gives the forntier voxels to other parts of the program
 
         private:

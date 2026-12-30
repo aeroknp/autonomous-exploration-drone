@@ -4,42 +4,47 @@ namespace constants{
 
     // Map Properties
 
-    constexpr double map_resolution = 0.2;
-    constexpr double px_origin_x_enu = 1.5;
-    constexpr double px_origin_y_enu = -0.85;
+    constexpr double map_resolution = 0.1;                                  // Update this in octomap_server.yaml file too
+    constexpr double px_origin_x_enu = 0.5;
+    constexpr double px_origin_y_enu = -0.75;
     constexpr double px_origin_z_enu = 0.0;
+    constexpr double geofence_arming_distance = 0.5;
 
+    // Mapping Properties 
+
+    constexpr double mapping_max_range = 3.0;                               // Max mapping range of the octomap, beyond this value, no voxels are mapped in the octomap
+                                                                            // Update this in octomap_server.yaml file too
     // Frontiers 
 
     constexpr double frontier_threshold_ratio = 0.45;                       
-    constexpr double minimum_representative_distance = 0.8;                  
+    constexpr double minimum_representative_distance = 0.4;                  
     constexpr double maximum_frontier_representatives = 10;                 
 
-    constexpr double minimum_viewpoint_generation_radius = 1.0;             
-    constexpr double maximum_viewpoint_generation_radius = 2.0;             
-    constexpr double viewpoint_radius_increment = 0.5;             
+    constexpr double minimum_viewpoint_generation_radius = 0.2;             
+    constexpr double maximum_viewpoint_generation_radius = 1.2;             
+    constexpr double viewpoint_radius_increment = 0.1;             
     constexpr double viewpoint_angle_increment_degrees = 12.0; 
-    constexpr double viewpoint_minimum_distance_from_frontier = 0.5;
-    constexpr double viewpoint_minimum_distance_from_vehicle = 1.0;
-    constexpr double viewpoint_minimum_distance_from_obstacle = 0.5;
+    constexpr double viewpoint_minimum_distance_from_frontier = 0.3;
+    constexpr double viewpoint_minimum_distance_from_vehicle = 0.7;
+    constexpr double viewpoint_minimum_distance_from_obstacle = 0.4;
 
 
     // Camera Properties
 
     constexpr double horizontal_fov_degrees = 87.0;
     constexpr double vertical_fov_degrees = 58.0;
-    constexpr double maximum_ray_range = 5.0;
+    constexpr double maximum_ray_range = mapping_max_range;
     constexpr std::size_t horizontal_rays = 64;
     constexpr std::size_t vertical_rays = 48;
-    constexpr double camera_offset_flu_x = 0.12;
-    constexpr double camera_offset_flu_y = 0.03;
-    constexpr double camera_offset_flu_z = 0.242;
+    constexpr double camera_offset_flu_x = 0.069;
+    constexpr double camera_offset_flu_y = -0.015747;
+    constexpr double camera_offset_flu_z = 0.133756;
 
     // Drone Dimensions (EDIT ONLY THESE FOUR - every clearance value below is derived from them)
 
-    constexpr double drone_frame_size = 0.40;                               // Width of the drone frame (m)
-    constexpr double drone_guard_extra = 0.00;                              // Extra radius added by props / prop guards beyond the frame (m), 0 if none
-    constexpr double drone_height = 0.30;                                   // Total height of the drone body including props (m)
+    constexpr double drone_frame_size = 0.23;                               // Width of the drone frame (m)
+    constexpr double drone_guard_extra = 0.07;                              // Extra radius added by props / prop guards beyond the frame (m), 0 if none
+    constexpr double drone_height = 0.25;                                   // Total height of the drone body including props (m)
     constexpr double safety_margin = 0.10;                                  // Free gap kept between the drone edge and a wall (tracking / localisation error buffer) (m)
 
     constexpr double drone_radius = drone_frame_size / 2.0 + drone_guard_extra;     // Radius of the circle around the drone that must stay free (m)
@@ -83,7 +88,8 @@ namespace constants{
 
     // View point properties
 
-    constexpr double min_viewpoint_distance = 1.0;
+    constexpr double min_viewpoint_distance = 0.5;
+    constexpr double viewpoint_change_threshold = 0.75;
     constexpr double failed_viewpoint_radius = 1.0;
     constexpr double failed_viewpoint_ttl = 30.0;
 
@@ -92,12 +98,13 @@ namespace constants{
 
     constexpr double target_z = 1.2;
     constexpr double max_horizontal_velocity = 0.20;
-    constexpr double max_yaw_rate = 0.1;
+    constexpr double max_yaw_rate = 0.3;
     constexpr double waypoint_acceptance_radius = 0.12;
     constexpr double target_arrival_tolerance = 0.4;
     constexpr double target_yaw_arrival_tolerance = 0.2;
     constexpr double exploration_complete_timeout = 10;
     constexpr double yaw_gate_full_stop_angle = 0.52;                       // Drone stops translating when its yaw error reaches this angle (rad, ~30 deg)
     constexpr double carrot_lead_limit = 0.5;                               // The carrot setpoint is never allowed to get farther than this ahead of the drone (m)
+    constexpr double forward_motion = geofence_arming_distance + 0.5;
 
 }

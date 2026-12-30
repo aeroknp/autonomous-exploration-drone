@@ -47,8 +47,8 @@ namespace exploration{
 
         octomap_sub_ = this->create_subscription<
                 octomap_msgs::msg::Octomap>(
-                "/mapper/octomap",
-                10,
+                "/octomap_binary",
+                rclcpp::QoS(rclcpp::KeepLast(1)).reliable().transient_local(),
                 std::bind(&PathPlannerNode::octomapCallback, this, std::placeholders::_1));
         
         camera_pose_sub_ = this->create_subscription<

@@ -23,6 +23,7 @@ namespace exploration{
         IDLE,
         TAKEOFF,
         HOVER_STABILIZE,
+        ENTERING_MAZE,
         WAITING_FOR_VIEWPOINT,
         WAITING_FOR_PATH,
         EXECUTING_PATH,

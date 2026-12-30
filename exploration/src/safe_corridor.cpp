@@ -49,7 +49,7 @@ namespace exploration{
                                   double occupied_clearance, double unknown_clearance, const ClearanceAnchor& anchor) const{
 
         const double step = 0.5 * checker.resolution();
-        const double probe = constants::centering_probe_distance;
+        const double probe = constants::centering_probe_distance;                                           // How much distance to check on each side of the waypoint
 
         for(std::size_t i = 1; i + 1 < points.size(); ++i){                                                 // First and last point are never moved
 
