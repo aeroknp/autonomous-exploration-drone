@@ -1,5 +1,6 @@
 #include "exploration/mapper_node.hpp"
 #include <functional>
+#include <limits>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
@@ -59,6 +60,12 @@ namespace exploration{
         optimal_viewpoints_pub_ =
             this->create_publisher<geometry_msgs::msg::PoseArray>(
                 "/mapper/optimal_viewpoints", 10);
+
+        auto projected_map_qos = rclcpp::QoS(rclcpp::KeepLast(1));
+        projected_map_qos.reliable().transient_local();
+
+        projected_map_pub_ = this->create_publisher<nav_msgs::msg::OccupancyGrid>(
+            "/mapper/projected_map", projected_map_qos);
 
         RCLCPP_INFO(this->get_logger(),"Mapper node started.");
     }
@@ -148,6 +155,8 @@ namespace exploration{
         camera_pose_msg.pose.orientation.w = vehicle_orientation_enu.w();
 
         camera_pose_pub_->publish(camera_pose_msg);
+        
+        publishProjectedMap(tree);
 
         /*
             Exploration processing is enabled only when requested by the mission controller.
@@ -291,7 +300,7 @@ namespace exploration{
                 used_clusters.insert(res.candidate.cluster_index);
 
                 // Keep only the top 5 diverse clusters
-                if (viewpoints_msg.poses.size() >= 5)
+                if (viewpoints_msg.poses.size() >= 15)
                     break;
             }
         }
@@ -390,6 +399,131 @@ namespace exploration{
         }
 
         candidate_viewpoints_pub_->publish(candidate_msg);
+    }
+
+    void MapperNode::publishProjectedMap(const octomap::OcTree& tree){
+
+        if (tree.size() == 0)
+            return;
+
+        const double resolution = tree.getResolution();
+
+        if (std::abs(resolution - constants::map_resolution) > 1e-6){
+            RCLCPP_WARN_THROTTLE(
+                this->get_logger(),
+                *this->get_clock(),
+                5000,
+                "[2D Projection] OctoMap resolution %.3f differs from configured resolution %.3f.",
+                resolution,
+                constants::map_resolution);
+        }
+
+        // Dynamically obtain the currently observed XY bounds.
+        double min_x, min_y, min_z;
+        double max_x, max_y, max_z;
+
+        tree.getMetricMin(min_x, min_y, min_z);
+        tree.getMetricMax(max_x, max_y, max_z);
+
+        // Convert the projection limits into OctoMap keys.
+        octomap::OcTreeKey min_key;
+        octomap::OcTreeKey max_key;
+
+        const octomap::point3d lower(static_cast<float>(min_x),static_cast<float>(min_y),static_cast<float>(constants::projection_z_min));
+        const octomap::point3d upper(static_cast<float>(max_x),static_cast<float>(max_y),static_cast<float>(constants::projection_z_max));
+
+        if (!tree.coordToKeyChecked(lower, min_key) || !tree.coordToKeyChecked(upper, max_key)){
+            RCLCPP_WARN_THROTTLE(
+                this->get_logger(),
+                *this->get_clock(),
+                5000,
+                "[2D Projection] Projection bounds are outside the OctoMap key range.");
+            return;
+        }
+
+        const std::uint32_t width = static_cast<std::uint32_t>(max_key[0] - min_key[0]) + 1U;
+        const std::uint32_t height = static_cast<std::uint32_t>(max_key[1] - min_key[1]) + 1U;
+        const std::uint32_t vertical_count = static_cast<std::uint32_t>(max_key[2] - min_key[2]) + 1U;
+
+        if (width == 0U || height == 0U || vertical_count == 0U){
+            RCLCPP_WARN(
+                this->get_logger(),
+                "[2D Projection] Invalid projected grid dimensions.");
+            return;
+        }
+
+        // Create the ROS OccupancyGrid.
+        nav_msgs::msg::OccupancyGrid grid;
+
+        grid.header.frame_id = "map";
+        grid.header.stamp = this->get_clock()->now();
+        grid.info.map_load_time = grid.header.stamp;
+        grid.info.resolution = static_cast<float>(resolution);
+        grid.info.width = width;
+        grid.info.height = height;
+
+        const double half_resolution = 0.5 * resolution;
+
+        const octomap::point3d min_cell_centre = tree.keyToCoord(min_key);
+
+        grid.info.origin.position.x =static_cast<double>(min_cell_centre.x()) - half_resolution;
+        grid.info.origin.position.y =static_cast<double>(min_cell_centre.y()) - half_resolution;
+        grid.info.origin.position.z = 0.0;
+
+        grid.info.origin.orientation.x = 0.0;
+        grid.info.origin.orientation.y = 0.0;
+        grid.info.origin.orientation.z = 0.0;
+        grid.info.origin.orientation.w = 1.0;
+
+        // -1 = unknown, 0 = free, 100 = occupied.
+        grid.data.assign( static_cast<std::size_t>(width) * static_cast<std::size_t>(height), -1);
+
+        const double occupied_threshold = constants::projection_occupied_threshold;
+        const double free_threshold = constants::projection_free_threshold;
+
+        // Project every XY column through the complete configured wall height.
+        for (std::uint32_t ix = 0; ix < width; ++ix){
+            for (std::uint32_t iy = 0; iy < height; ++iy){
+
+                std::uint32_t occupied_count = 0;
+                std::uint32_t free_count = 0;
+
+                const octomap::key_type key_x = static_cast<octomap::key_type>(min_key[0] + ix);
+                const octomap::key_type key_y = static_cast<octomap::key_type>(min_key[1] + iy);
+
+                for (std::uint32_t iz = 0; iz < vertical_count; ++iz){
+
+                    const octomap::OcTreeKey key( key_x, key_y, static_cast<octomap::key_type>(min_key[2] + iz));
+                    const octomap::OcTreeNode* node = tree.search(key);
+
+                    // Missing nodes remain unknown and count in the denominator.
+                    if (node == nullptr)
+                        continue;
+                    if (tree.isNodeOccupied(node))
+                        ++occupied_count;
+                    else
+                        ++free_count;
+                }
+
+                const double occupied_ratio = static_cast<double>(occupied_count) / static_cast<double>(vertical_count);
+                const double free_ratio = static_cast<double>(free_count) / static_cast<double>(vertical_count);
+
+                std::int8_t value = -1;
+
+                // Occupied takes precedence in mixed columns.
+                if (occupied_ratio >= occupied_threshold)
+                    value = 100;
+                else if (free_ratio >= free_threshold)
+                    value = 0;
+
+                // OccupancyGrid uses row-major indexing: X changes fastest.
+                const std::size_t index = static_cast<std::size_t>(iy) * width + ix;
+                grid.data[index] = value;
+            }
+        }
+
+        projected_map_pub_->publish(grid);
+
     }
 
     void MapperNode::odometryCallback(const px4_msgs::msg::VehicleOdometry::SharedPtr msg){

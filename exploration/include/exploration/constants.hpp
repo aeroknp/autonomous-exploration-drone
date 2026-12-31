@@ -14,9 +14,20 @@ namespace constants{
 
     constexpr double mapping_max_range = 3.0;                               // Max mapping range of the octomap, beyond this value, no voxels are mapped in the octomap
                                                                             // Update this in octomap_server.yaml file too
+
+    // 3D-to-2D Projection Properties
+
+    // Full vertical extent used for the top-down maze projection.
+    // Adjust these to match the actual arena geometry.
+    constexpr double projection_z_min = 0.0;
+    constexpr double projection_z_max = 2.5;
+
+    constexpr double projection_occupied_threshold = 0.30;
+    constexpr double projection_free_threshold = 0.50;
+
     // Frontiers 
 
-    constexpr double frontier_threshold_ratio = 0.45;                       
+    constexpr double frontier_threshold_ratio = 0.7;                       
     constexpr double minimum_representative_distance = 0.4;                  
     constexpr double maximum_frontier_representatives = 10;                 
 

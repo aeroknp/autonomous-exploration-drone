@@ -109,6 +109,7 @@ ament_target_dependencies(mapper_node
   octomap
   octomap_msgs
   std_msgs
+  nav_msgs
 )
 
 ament_target_dependencies(path_planner_node

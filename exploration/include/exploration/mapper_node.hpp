@@ -8,6 +8,7 @@
 #include <geometry_msgs/msg/pose_array.hpp>
 #include <geometry_msgs/msg/point.hpp>
 #include <px4_msgs/msg/vehicle_odometry.hpp>
+#include <nav_msgs/msg/occupancy_grid.hpp>
 #include <tf2/LinearMath/Quaternion.hpp>
 #include <tf2/LinearMath/Vector3.hpp>
 #include <octomap/OcTree.h>
@@ -32,6 +33,7 @@ namespace exploration{
             void odometryCallback(const px4_msgs::msg::VehicleOdometry::SharedPtr msg);     // Call back function to call on arrival of odometry data
             void mappingEnabledCallBack(const std_msgs::msg::Bool::SharedPtr msg);
             void blacklistCallback(const geometry_msgs::msg::Point::SharedPtr msg);
+            void publishProjectedMap(const octomap::OcTree& tree);
 
             FrontierDetector frontier_detector_;
             FrontierClustering frontier_clusterer_;
@@ -47,6 +49,7 @@ namespace exploration{
             rclcpp::Publisher<sensor_msgs::msg::PointCloud2>::SharedPtr candidate_viewpoints_pub_;
             rclcpp::Publisher<geometry_msgs::msg::PoseStamped>::SharedPtr camera_pose_pub_;
             rclcpp::Publisher<geometry_msgs::msg::PoseArray>::SharedPtr optimal_viewpoints_pub_;
+            rclcpp::Publisher<nav_msgs::msg::OccupancyGrid>::SharedPtr projected_map_pub_;
 
             bool mapping_enabled_;
 
