@@ -12,7 +12,7 @@ namespace constants{
 
     // Mapping Properties 
 
-    constexpr double mapping_max_range = 3.0;                               // Max mapping range of the octomap, beyond this value, no voxels are mapped in the octomap
+    constexpr double mapping_max_range = 5.0;                               // Max mapping range of the octomap, beyond this value, no voxels are mapped in the octomap
                                                                             // Update this in octomap_server.yaml file too
 
     // 3D-to-2D Projection Properties
@@ -27,9 +27,10 @@ namespace constants{
 
     // Frontiers 
 
-    constexpr double frontier_threshold_ratio = 0.7;                       
+    constexpr double frontier_threshold_ratio = 0.5;                       
     constexpr double minimum_representative_distance = 0.4;                  
     constexpr double maximum_frontier_representatives = 10;                 
+    constexpr std::size_t minimum_frontier_cluster_size = 20;                 
 
     constexpr double minimum_viewpoint_generation_radius = 0.2;             
     constexpr double maximum_viewpoint_generation_radius = 1.2;             

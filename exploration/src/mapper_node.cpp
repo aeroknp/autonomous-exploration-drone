@@ -156,7 +156,7 @@ namespace exploration{
 
         camera_pose_pub_->publish(camera_pose_msg);
         
-        publishProjectedMap(tree);
+        const nav_msgs::msg::OccupancyGrid projected_map = publishProjectedMap(tree);
 
         /*
             Exploration processing is enabled only when requested by the mission controller.
@@ -210,9 +210,135 @@ namespace exploration{
         */
 
         frontier_detector_.detectFrontiers(tree, active_region);
+        const auto& detected_frontiers = frontier_detector_.getFrontierVoxels();
 
-        const auto frontier_voxels = frontier_detector_.getFrontierVoxels();
-        auto frontier_clusters = frontier_clusterer_.clusterFrontiers(tree, frontier_voxels);
+        /*
+            Filtering 3D frontiers using the existing 2D projected map.
+        */
+
+        std::unordered_set< octomap::OcTreeKey, octomap::OcTreeKey::KeyHash> filtered_frontiers;
+
+        std::size_t rejected_frontiers = 0;
+        const double grid_resolution = projected_map.info.resolution;
+        const std::uint32_t grid_width = projected_map.info.width;
+        const std::uint32_t grid_height = projected_map.info.height;
+        const double grid_origin_x = projected_map.info.origin.position.x;
+        const double grid_origin_y = projected_map.info.origin.position.y;
+        const bool valid_projected_map = grid_resolution > 0.0 && grid_width > 0 && grid_height > 0 && projected_map.data.size() == static_cast<std::size_t>(grid_width) * static_cast<std::size_t>(grid_height);
+
+        if (valid_projected_map){
+
+            for (const auto& frontier_key : detected_frontiers){
+
+                const octomap::point3d frontier_position = tree.keyToCoord(frontier_key);
+
+                const int grid_x = static_cast<int>( std::floor( (static_cast<double>(frontier_position.x()) - grid_origin_x) / grid_resolution) );
+                const int grid_y = static_cast<int>( std::floor( (static_cast<double>(frontier_position.y()) - grid_origin_y) / grid_resolution) );
+
+                // Retain frontiers outside projected-map bounds.
+                if (grid_x < 0 || grid_y < 0 || grid_x >= static_cast<int>(grid_width) || grid_y >= static_cast<int>(grid_height)){
+                    filtered_frontiers.insert(frontier_key);
+                    continue;
+                }
+
+                const auto getCell = [&](int x, int y) -> std::int8_t {
+
+                    if (x < 0 || y < 0 || x >= static_cast<int>(grid_width) || y >= static_cast<int>(grid_height))
+                        return -1;
+
+                    const std::size_t index = static_cast<std::size_t>(y) * grid_width + static_cast<std::size_t>(x);
+                    return projected_map.data[index];
+                };
+
+                const std::int8_t current_state = getCell(grid_x, grid_y);
+
+                // Preserve unknown and occupied cells.
+                if (current_state != 0){
+                    filtered_frontiers.insert(frontier_key);
+                    continue;
+                }
+
+                // Current cell is FREE. Check its eight neighbours.
+                bool has_unknown_neighbour = false;
+
+                for (int dx = -1; dx <= 1; ++dx){
+                    for (int dy = -1; dy <= 1; ++dy){
+
+                        if (dx == 0 && dy == 0)
+                            continue;
+
+                        if (getCell(grid_x + dx, grid_y + dy) == -1){
+                            has_unknown_neighbour = true;
+                            break;
+                        }
+                    }
+
+                    if (has_unknown_neighbour)
+                        break;
+                }
+
+                if (has_unknown_neighbour)
+                    filtered_frontiers.insert(frontier_key);
+                else
+                    ++rejected_frontiers;
+            }
+        }
+
+        else{
+            // Preserve existing behaviour if the projected map is invalid.
+            filtered_frontiers = detected_frontiers;
+
+            RCLCPP_WARN_THROTTLE(
+                this->get_logger(),
+                *this->get_clock(),
+                5000,
+                "[Frontier Filter] Invalid projected map. "
+                "Skipping 2D frontier filtering."
+            );
+        }
+
+        RCLCPP_INFO_THROTTLE(
+            this->get_logger(),
+            *this->get_clock(),
+            5000,
+            "[Frontier Filter] Detected: %zu | Rejected: %zu | Remaining: %zu",
+            detected_frontiers.size(),
+            rejected_frontiers,
+            filtered_frontiers.size()
+        );
+
+        /*
+            Cluster only the validated frontier voxels.
+        */
+
+        auto frontier_clusters = frontier_clusterer_.clusterFrontiers(tree, filtered_frontiers);
+
+        /*
+            Minimum frontier cluster size filtering.
+        */
+
+        std::vector<FrontierCluster> size_filtered_clusters;
+        std::size_t rejected_small_clusters = 0;
+
+        for (const auto& cluster : frontier_clusters){
+
+            if (cluster.frontier_voxels.size() >= constants::minimum_frontier_cluster_size)
+                size_filtered_clusters.push_back(cluster);
+            else
+                ++rejected_small_clusters;
+        }
+
+        RCLCPP_INFO_THROTTLE(
+            this->get_logger(),
+            *this->get_clock(),
+            5000,
+            "[Cluster Size Filter] Input: %zu | Removed: %zu | Remaining: %zu",
+            frontier_clusters.size(),
+            rejected_small_clusters,
+            size_filtered_clusters.size()
+        );
+
+        frontier_clusters = std::move(size_filtered_clusters);
 
         const octomap::point3d uav_position(vehicle_position_enu.x(), vehicle_position_enu.y(), vehicle_position_enu.z());
 
@@ -401,10 +527,12 @@ namespace exploration{
         candidate_viewpoints_pub_->publish(candidate_msg);
     }
 
-    void MapperNode::publishProjectedMap(const octomap::OcTree& tree){
+    nav_msgs::msg::OccupancyGrid MapperNode::publishProjectedMap(const octomap::OcTree& tree){
+
+        nav_msgs::msg::OccupancyGrid grid;
 
         if (tree.size() == 0)
-            return;
+            return grid;
 
         const double resolution = tree.getResolution();
 
@@ -438,7 +566,7 @@ namespace exploration{
                 *this->get_clock(),
                 5000,
                 "[2D Projection] Projection bounds are outside the OctoMap key range.");
-            return;
+            return grid;
         }
 
         const std::uint32_t width = static_cast<std::uint32_t>(max_key[0] - min_key[0]) + 1U;
@@ -449,11 +577,10 @@ namespace exploration{
             RCLCPP_WARN(
                 this->get_logger(),
                 "[2D Projection] Invalid projected grid dimensions.");
-            return;
+            return grid;
         }
 
         // Create the ROS OccupancyGrid.
-        nav_msgs::msg::OccupancyGrid grid;
 
         grid.header.frame_id = "map";
         grid.header.stamp = this->get_clock()->now();
@@ -523,6 +650,8 @@ namespace exploration{
         }
 
         projected_map_pub_->publish(grid);
+
+        return grid;
 
     }
 

@@ -33,7 +33,7 @@ namespace exploration{
             void odometryCallback(const px4_msgs::msg::VehicleOdometry::SharedPtr msg);     // Call back function to call on arrival of odometry data
             void mappingEnabledCallBack(const std_msgs::msg::Bool::SharedPtr msg);
             void blacklistCallback(const geometry_msgs::msg::Point::SharedPtr msg);
-            void publishProjectedMap(const octomap::OcTree& tree);
+            nav_msgs::msg::OccupancyGrid publishProjectedMap(const octomap::OcTree& tree);
 
             FrontierDetector frontier_detector_;
             FrontierClustering frontier_clusterer_;
